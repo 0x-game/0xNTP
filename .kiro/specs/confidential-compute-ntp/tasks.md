@@ -1,0 +1,220 @@
+# Implementation Plan
+
+- [x] 1. Set up project structure and core TEE abstraction layer
+  - Create directory structure for TEE components, services, and interfaces
+  - Implement TEE abstraction layer that supports Intel SGX, AMD SEV-SNP, and ARM TrustZone
+  - Define core interfaces for attestation, key sealing, and secure execution
+  - _Requirements: 4.1, 4.2, 4.3, 4.5_
+
+- [ ] 2. Implement internal clock management within TEE
+  - [ ] 2.1 Create InternalClock component with high-resolution time tracking
+    - Implement clock initialization and time retrieval functions
+    - Add clock adjustment logic with bounds checking to prevent large jumps
+    - Implement drift measurement and tracking
+    - _Requirements: 3.1, 3.5_
+  - [ ] 2.2 Implement clock persistence across TEE restarts
+    - Store clock state in sealed TEE storage
+    - Implement recovery logic on restart
+    - _Requirements: 4.2_
+  - [ ] 2.3 Write unit tests for clock accuracy and drift
+    - Test clock adjustment bounds and drift tracking
+    - _Requirements: 3.1, 3.5_
+
+- [ ] 3. Implement NTP synchronization subsystem
+  - [ ] 3.1 Create NTP client for querying multiple sources
+    - Implement NTP protocol client with timeout handling
+    - Add support for querying at least 3 distinct NTP sources concurrently
+    - Parse NTP responses and extract time values
+    - _Requirements: 3.2, 3.3_
+  - [ ] 3.2 Implement median calculation and outlier detection
+    - Calculate median time from NTP source responses
+    - Discard outliers that deviate > 100ms from median
+    - _Requirements: 3.3, 3.4_
+  - [ ] 3.3 Create NTPSynchronizer component with periodic sync scheduling
+    - Implement background synchronization loop with ≤60 second intervals
+    - Apply clock adjustments based on median NTP time
+    - Handle sync failures gracefully (continue with internal clock)
+    - _Requirements: 3.1, 3.2, 3.5_
+  - [ ] 3.4 Implement NTP source health tracking
+    - Track consecutive failures per source (mark unhealthy after 3 failures)
+    - Implement automatic restoration attempts during sync cycles
+    - Generate alerts when < 3 healthy sources remain
+    - _Requirements: 8.2, 8.3, 8.4_
+  - [ ] 3.5 Write unit tests for NTP synchronization logic
+    - Test median calculation with various distributions
+    - Test outlier detection edge cases
+    - Test health tracking and recovery
+    - _Requirements: 3.2, 3.3, 3.4, 8.2, 8.3_
+
+- [ ] 4. Implement cryptographic signing service within TEE
+  - [ ] 4.1 Create key generation and sealing functionality
+    - Generate ECDSA secp256k1 key pair within TEE
+    - Seal private key using TEE-specific sealing mechanism
+    - Implement key unsealing on TEE initialization
+    - _Requirements: 4.2_
+  - [ ] 4.2 Implement timestamp signing with nonce support
+    - Sign timestamp + nonce using sealed private key
+    - Generate unique nonces for anti-replay protection
+    - _Requirements: 1.2, 4.4_
+  - [ ] 4.3 Expose public key retrieval interface
+    - Provide method to retrieve verification key
+    - _Requirements: 1.4_
+  - [ ] 4.4 Write unit tests for signing and verification
+    - Test signature generation and verification
+    - Test nonce uniqueness
+    - _Requirements: 1.2, 4.4_
+
+- [ ] 5. Implement TEE attestation generation
+  - [ ] 5.1 Create AttestationGenerator component
+    - Generate attestation reports for Intel SGX
+    - Generate attestation reports for AMD SEV-SNP
+    - Generate attestation reports for ARM TrustZone
+    - Include code measurement (hash) in attestation
+    - _Requirements: 1.3, 2.3, 4.3_
+  - [ ] 5.2 Implement attestation report caching
+    - Cache reports for up to 1 hour (within 24-hour freshness window)
+    - Regenerate on initialization and periodically
+    - _Requirements: 2.4_
+  - [ ] 5.3 Write integration tests for attestation generation
+    - Test report generation in real or simulated TEE
+    - _Requirements: 1.3, 2.3_
+
+- [ ] 6. Implement Time Oracle request handler
+  - [ ] 6.1 Create RequestHandler for single and batch requests
+    - Process single timestamp requests using internal clock
+    - Process batch timestamp requests efficiently
+    - Include lastSyncTime, syncDrift, and timeSinceSync in responses
+    - _Requirements: 1.1, 1.5_
+  - [ ] 6.2 Implement rate limiting with fair queuing
+    - Token bucket rate limiting (1000 req/s capacity)
+    - Priority queue for request prioritization
+    - Return HTTP 429 with retry-after headers when limit exceeded
+    - _Requirements: 6.2, 6.3_
+  - [ ] 6.3 Wire together all Time Oracle components
+    - Integrate InternalClock, NTPSynchronizer, SigningService, and AttestationGenerator
+    - Implement complete timestamp generation flow
+    - _Requirements: 1.1, 1.2, 1.3_
+  - [ ] 6.4 Write integration tests for request handling
+    - Test single and batch request processing
+    - Test rate limiting behavior
+    - _Requirements: 1.1, 1.5, 6.1, 6.2_
+
+- [ ] 7. Implement Attestation Service
+  - [ ] 7.1 Create ReportVerifier for multiple TEE types
+    - Verify Intel SGX attestation reports against manufacturer root of trust
+    - Verify AMD SEV-SNP attestation reports
+    - Verify ARM TrustZone attestation reports
+    - Check report freshness (< 24 hours)
+    - _Requirements: 2.1, 2.2, 2.4_
+  - [ ] 7.2 Implement CodeMeasurementRegistry
+    - Store and manage approved Time Oracle code hashes
+    - Validate code measurements from attestation reports
+    - Support hash registration and revocation
+    - _Requirements: 2.3, 2.5_
+  - [ ] 7.3 Create KeyManagement component
+    - Publish verification keys from Time Oracle instances
+    - Support key rotation with overlap period
+    - _Requirements: 1.4_
+  - [ ] 7.4 Write unit tests for attestation verification
+    - Test report verification for each TEE type
+    - Test code measurement validation
+    - Test freshness checking
+    - _Requirements: 2.1, 2.2, 2.3, 2.4_
+
+- [ ] 8. Implement API Gateway
+  - [ ] 8.1 Create REST API endpoints
+    - POST /v1/timestamp/request for single/batch requests
+    - GET /v1/timestamp/verify for off-chain verification
+    - GET /v1/health for system health status
+    - GET /v1/metrics for performance metrics
+    - _Requirements: 1.1, 8.5_
+  - [ ] 8.2 Implement gRPC API as alternative interface
+    - Define protobuf schemas for all operations
+    - Implement gRPC service handlers
+    - _Requirements: 1.1_
+  - [ ] 8.3 Add request routing to Time Oracle instances
+    - Route requests to local Time Oracle via IPC
+    - Handle Time Oracle unavailability gracefully
+    - _Requirements: 1.1_
+  - [ ] 8.4 Write integration tests for API endpoints
+    - Test REST and gRPC endpoints
+    - Test error handling and edge cases
+    - _Requirements: 1.1_
+
+- [ ] 9. Implement Smart Contract verifier
+  - [ ] 9.1 Write Solidity verification contract
+    - Implement signature verification using ECDSA secp256k1
+    - Add verification key caching to minimize gas costs
+    - Maintain approved code hash registry
+    - Target < 100,000 gas for single verification
+    - _Requirements: 1.4, 5.1, 5.2, 5.4_
+  - [ ] 9.2 Implement batch verification function
+    - Optimize for multiple timestamp verification
+    - Amortize fixed costs across batch
+    - Target 30% gas savings for batches of 10+
+    - _Requirements: 5.3_
+  - [ ] 9.3 Add governance functions for key and hash updates
+    - Implement access-controlled key update function
+    - Implement code hash approval/revocation functions
+    - _Requirements: 5.1_
+  - [ ] 9.4 Write Solidity tests for verification contract
+    - Test signature verification with valid/invalid signatures
+    - Test batch verification gas costs
+    - Test governance functions
+    - _Requirements: 5.1, 5.2, 5.3_
+
+- [ ] 10. Implement comprehensive logging and audit trail
+  - [ ] 10.1 Create audit log system with cryptographic chaining
+    - Implement append-only log with hash chaining
+    - Log all timestamp requests with requester ID and status
+    - Log all attestation report generations
+    - Log all NTP synchronization cycles with results
+    - _Requirements: 7.1, 7.2, 7.3, 7.4_
+  - [ ] 10.2 Implement log retention and rotation
+    - Retain logs for minimum 90 days
+    - Implement log rotation and archival
+    - _Requirements: 7.5_
+  - [ ] 10.3 Write tests for audit log integrity
+    - Test hash chaining and tamper detection
+    - Test log retention policies
+    - _Requirements: 7.4_
+
+- [ ] 11. Implement monitoring and alerting system
+  - [ ] 11.1 Create metrics collection
+    - Collect request rate, latency percentiles (p50, p95, p99), error rate
+    - Track NTP source health and deviation during sync
+    - Track internal clock drift and adjustment magnitude
+    - Track time since last successful NTP synchronization
+    - _Requirements: 6.5, 8.1, 8.5_
+  - [ ] 11.2 Implement alerting rules
+    - Alert on NTP source health degradation (< 3 healthy)
+    - Alert on excessive deviation during sync (> 500ms)
+    - Critical alert on no successful sync for > 5 minutes
+    - Alert on large clock adjustments (> 1 second)
+    - Alert on rate limit threshold (> 80% capacity)
+    - _Requirements: 8.1, 8.2, 8.4_
+  - [ ] 11.3 Create health status endpoint
+    - Include NTP source health status
+    - Include last synchronization timestamp
+    - Include internal clock drift metrics
+    - _Requirements: 8.5_
+  - [ ] 11.4 Write tests for monitoring and alerting
+    - Test metric collection accuracy
+    - Test alert triggering conditions
+    - _Requirements: 6.5, 8.1, 8.4, 8.5_
+
+- [ ] 12. Create deployment configuration and documentation
+  - [ ] 12.1 Write deployment manifests
+    - Create Docker/container configurations for Time Oracle + API Gateway
+    - Create configuration for Attestation Service
+    - Document TEE hardware requirements
+    - _Requirements: All_
+  - [ ] 12.2 Create load balancer configuration
+    - Configure load balancing across multiple Time Oracle instances
+    - Set up health checks
+    - _Requirements: 6.1, 6.4_
+  - [ ] 12.3 Write operator documentation
+    - Document deployment procedures
+    - Document monitoring and alerting setup
+    - Document incident response procedures
+    - _Requirements: All_
